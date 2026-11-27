@@ -31,7 +31,7 @@ function clearAllCountdowns() {
   countdownTimers = {};
 }
 
-const STATUS_CONTRACT = { NONE: 0, REGISTRATION: 1, VOTING: 2, CLOSED: 3 };
+const STATUS_CONTRACT = { NONE: 0, REGISTRATION: 1, VOTING: 2, CLOSED: 3, CANCELLED: 4 };
 
 // ============================================================
 // MẠNG BLOCKCHAIN & CHUYỂN MẠNG SEPOLIA (1-CLICK SWITCH CHAIN)
@@ -659,23 +659,30 @@ function getElectionPhase(election, paused) {
   const isPostponed = eid ? localStorage.getItem(`postponed_election_${eid}`) === "true" : false;
   const isElectionPaused = eid ? localStorage.getItem(`paused_election_${eid}`) === "true" : false;
 
-  // 0. Nếu kỳ bị Hủy bỏ Vĩnh viễn do nghi vấn gian lận / sai phạm quy chế
+  // 0. Nếu kỳ bị Hủy bỏ trên Smart Contract (Cancelled hoặc quá giờ mở mà thiếu ứng viên) hoặc hủy qua thông báo
   const cancelAnnouncements = getCachedAnnouncements();
   const cancelItem = eid ? cancelAnnouncements.find(a => Number(a.electionId) === Number(eid)) : null;
   const isCancelledByStorage = eid ? localStorage.getItem(`cancelled_election_${eid}`) === "true" : false;
+  const isAutoCancelled = typeof election === "object"
+    && status === STATUS_CONTRACT.REGISTRATION
+    && Number(election.startTime) > 0
+    && now >= Number(election.startTime)
+    && Number(election.candidateCount) < Number(election.seats);
 
-  if (cancelItem || isCancelledByStorage) {
-    const reasonText = cancelItem?.reason || localStorage.getItem(`cancelled_reason_${eid}`) || "Phát hiện nghi vấn bất thường hoặc vi phạm quy chế bầu cử";
-    const authorText = cancelItem?.author || "Ban Quản Trị";
-    const timeText = cancelItem?.createdAt ? new Date(cancelItem.createdAt).toLocaleString('vi-VN') : "vừa xong";
+  if (status === STATUS_CONTRACT.CANCELLED || isAutoCancelled || cancelItem || isCancelledByStorage) {
+    const reasonText = isAutoCancelled
+      ? `Tự động hủy do đến giờ mở phiên nhưng thiếu ứng viên (${election.candidateCount}/${election.seats})`
+      : (cancelItem?.reason || localStorage.getItem(`cancelled_reason_${eid}`) || "Kỳ bầu cử đã bị hủy trên Smart Contract");
+    const authorText = cancelItem?.author || "Hệ thống / Ban Quản Trị";
+    const timeText = cancelItem?.createdAt ? new Date(cancelItem.createdAt).toLocaleString('vi-VN') : "";
     return {
-      label: 'Đã hủy vĩnh viễn',
+      label: status === STATUS_CONTRACT.CANCELLED || isAutoCancelled ? 'Đã hủy' : 'Đã hủy vĩnh viễn',
       isCancelled: true,
       badgeClass: 'badge-danger',
       cssClass: 'phase-paused',
       infoClass: 'paused',
       icon: '',
-      desc: `Kỳ bầu cử này đã bị HỦY BỎ VĨNH VIỄN: "${escapeHtml(reasonText)}". Quyết định bởi: ${escapeHtml(authorText)} lúc ${timeText} (Không thể khôi phục).`
+      desc: `${escapeHtml(reasonText)}${timeText ? ` (${escapeHtml(authorText)} lúc ${timeText})` : ''}`
     };
   }
 
@@ -825,6 +832,8 @@ async function loadAllElections() {
     renderAdminAlertBanner();
     await checkAndRenderElectedShareholderNotice();
     renderCandidateDashboardSection();
+    if (typeof loadTreasuryStats === "function") loadTreasuryStats();
+    if (typeof loadActiveBoardMembersUI === "function") loadActiveBoardMembersUI();
 
     // Auto-select cho Admin
     if (currentAccountInfo?.resolvedRole === "admin") {
@@ -863,28 +872,33 @@ async function loadSingleElection(id) {
   try {
     const e = await electionContract.getElection(id);
 
-    // Lấy startTime và endTime đã lưu khi tạo
+    // Lấy startTime và endTime (ưu tiên on-chain, fallback localStorage)
     const savedStart = Number(localStorage.getItem(`electionStartTime_${id}`)) || 0;
     const savedEnd   = Number(localStorage.getItem(`electionEndTime_${id}`)) || 0;
-    const onChainEnd = Number(e[4]);
+    const onChainStart = Number(e.startTime ?? 0);
+    const onChainEnd   = Number(e.endTime ?? e[6] ?? 0);
+    const onChainStatus = Number(e.status ?? e[3] ?? 0);
 
     // Tự động dọn dẹp cờ tạm hoãn/tạm dừng không còn phù hợp với trạng thái on-chain
-    if (Number(e[2]) >= STATUS_CONTRACT.VOTING) {
+    if (onChainStatus >= STATUS_CONTRACT.VOTING) {
       localStorage.removeItem(`postponed_election_${id}`);
     }
-    if (Number(e[2]) === STATUS_CONTRACT.CLOSED) {
+    if (onChainStatus === STATUS_CONTRACT.CLOSED || onChainStatus === STATUS_CONTRACT.CANCELLED) {
       localStorage.removeItem(`paused_election_${id}`);
     }
 
     const election = {
       id,
-      title: e[0] || `Cuộc bầu cử #${id}`,
-      seats: Number(e[1]),
-      status: Number(e[2]),
-      snapshotBlock: e[3].toString(),
-      startTime: savedStart,
+      title: e.title || e[0] || `Cuộc bầu cử #${id}`,
+      seats: Number(e.seats ?? e[1] ?? 1),
+      electionType: Number(e.electionType ?? e[2] ?? 0),
+      status: onChainStatus,
+      snapshotBlock: (e.snapshotBlock ?? e[4] ?? 0n).toString(),
+      startTime: onChainStart > 0 ? onChainStart : savedStart,
       endTime: onChainEnd > 0 ? onChainEnd : savedEnd,
-      candidateCount: Number(e[5]),
+      candidateCount: Number(e.candidateCount ?? e[7] ?? 0),
+      termStartTime: Number(e.termStartTime ?? e[8] ?? 0),
+      termEndTime: Number(e.termEndTime ?? e[9] ?? 0),
     };
     const idx = allElections.findIndex(x => x.id === id);
     if (idx >= 0) allElections[idx] = election;
@@ -1346,8 +1360,8 @@ function updateCountdown(countdownId, endTimeId, election) {
       if (startTs > 0 && now >= startTs) {
         // Kiểm tra điều kiện tối thiểu số ứng viên trước khi tự động gọi on-chain
         if (Number(liveElection.candidateCount) < Number(liveElection.seats)) {
-          if (el) el.textContent = `Chưa thể mở (Thiếu ứng viên: ${liveElection.candidateCount}/${liveElection.seats})`;
-          if (endEl) endEl.textContent = "Cần thêm ứng viên >= số ghế HĐQT";
+          if (el) el.textContent = `Đã tự động hủy (Thiếu ứng viên: ${liveElection.candidateCount}/${liveElection.seats})`;
+          if (endEl) endEl.textContent = "Quá giờ mở phiên mà chưa đủ ứng viên (>= số ghế)";
           updateAdminPreflightChecklist(liveElection.status, isPaused, liveElection);
           return;
         }
@@ -1414,7 +1428,7 @@ function updateCountdown(countdownId, endTimeId, election) {
           try {
             console.log(`Đã hết thời hạn kỳ #${liveElection.id}, tự động đóng phiên và chốt kết quả...`);
             addLog(`⏰ Hết thời hạn kỳ #${liveElection.id}: Tự động đóng phiên và chốt kết quả...`);
-            const tx = await electionContract.closeElection(liveElection.id);
+            const tx = await (electionContract.finalizeElection ? electionContract.finalizeElection(liveElection.id) : electionContract.closeElection(liveElection.id));
             await tx.wait(1);
             addLog(`✅ Kỳ #${liveElection.id} đã tự động chốt kết quả thành công! (tx: ${tx.hash})`);
             await loadAllElections();
@@ -1918,13 +1932,18 @@ async function loadAdminCandidates(election) {
   const rows = [];
   for (let i = 0; i < election.candidateCount; i++) {
     const c = await electionContract.getCandidate(election.id, i);
-    const ipfsDisplay = formatIpfsLink(c[1]);
+    const cName = c.name !== undefined ? c.name : (c[1] !== undefined ? c[1] : c[0]);
+    const cCid = c.profileCid !== undefined ? c.profileCid : (c[2] !== undefined ? c[2] : c[1]);
+    const cVotes = c.votes !== undefined ? c.votes : (c[3] !== undefined ? c[3] : c[2]);
+    const votesRevealed = c.votesRevealed !== undefined ? c.votesRevealed : (c[4] !== undefined ? c[4] : true);
+    const ipfsDisplay = formatIpfsLink(cCid);
+    const votesDisplay = votesRevealed ? `<strong>${cVotes}</strong> phiếu` : `<span class="badge badge-warning" title="Bảo mật: Ẩn số phiếu chi tiết khi đang mở bầu cử">🔒 Đang ẩn phiếu</span>`;
     rows.push(`
       <tr>
         <td><strong>#${i}</strong></td>
-        <td><div style="font-weight:600;">${c[0]}</div></td>
+        <td><div style="font-weight:600;">${cName}</div></td>
         <td>${ipfsDisplay}</td>
-        <td><strong>${c[2]}</strong> phiếu</td>
+        <td>${votesDisplay}</td>
         <td><span class="badge ${phase.badgeClass}">${phase.label}</span></td>
       </tr>
     `);
@@ -2534,14 +2553,36 @@ async function renderCandidateDashboardSection() {
   // 2. Cập nhật Danh sách tóm tắt trên Quản lý chung (voterOverviewTab)
   const listEl = document.getElementById("candidateParticipatingElections");
   if (listEl) {
+    const openRegElections = (allElections || []).filter(e => {
+      if (Number(e.status) !== STATUS_CONTRACT.REGISTRATION) return false;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (Number(e.startTime) > 0 && nowSec >= Number(e.startTime) && Number(e.candidateCount) < Number(e.seats)) return false;
+      return !participatingElections.some(p => Number(p.election.id) === Number(e.id));
+    });
+    const selfRegHtml = openRegElections.length > 0 ? `
+      <div style="margin-bottom:12px; padding:10px 14px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px;">
+        <div style="font-size:12.5px; font-weight:700; color:#166534; margin-bottom:6px;">🙋 Các kỳ bầu cử đang mở đăng ký tự ứng cử:</div>
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          ${openRegElections.map(e => `
+            <div style="display:flex; justify-content:space-between; align-items:center; background:#fff; border:1px solid #dcfce7; border-radius:6px; padding:6px 10px; gap:8px; flex-wrap:wrap;">
+              <span style="font-size:12.5px; font-weight:600;">Kỳ #${e.id}: ${escapeHtml(e.title)} (${Number(e.electionType) === 0 ? "Nhiệm kỳ chính" : "Bổ sung"})</span>
+              <button type="button" class="btn btn-success btn-sm" onclick="selfRegisterForElection(${e.id})" style="font-size:11.5px; padding:3px 10px;">
+                ✍️ Tự Ứng Cử Ngay
+              </button>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    ` : "";
+
     if (participatingElections.length === 0) {
-      listEl.innerHTML = `
+      listEl.innerHTML = selfRegHtml + `
         <div style="font-size:13px; color:#6b21a8; background:#fff; border:1px dashed #d8b4fe; border-radius:8px; padding:12px 16px;">
-          💡 <strong>Thông báo quyền ứng cử:</strong> Bạn đã được Ban Quản Trị cấp quyền Ứng viên HĐQT hợp lệ. Khi Admin tạo kỳ bầu cử và thêm bạn vào danh sách ứng viên, thông tin số phiếu trực tiếp sẽ hiển thị tại đây.
+          💡 <strong>Thông báo quyền ứng cử:</strong> Bạn đã được Ban Quản Trị cấp quyền Ứng viên HĐQT hợp lệ. Bạn có thể tự bấm ứng cử ở trên hoặc đợi Admin nạp vào kỳ bầu cử.
         </div>
       `;
     } else {
-      listEl.innerHTML = `
+      listEl.innerHTML = selfRegHtml + `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
           <div style="font-size:13px; font-weight:700; color:#581c87;">
             📋 Danh sách các kỳ bạn tham gia ứng cử HĐQT (${participatingElections.length} kỳ):
@@ -3971,18 +4012,69 @@ function validateCreateElectionForm() {
     startHint.innerHTML = isValidStart ? "✅ Thời gian bắt đầu hợp lệ (> hiện tại)" : "❌ Thời gian bắt đầu phải lớn hơn thời gian hiện tại";
   }
 
-  // Điều kiện 2: Thời lượng >= 12 tiếng (43200s)
+  // Điều kiện 2: Thời lượng mở/đóng trong vòng 24 tiếng (1 phút đến 24h)
   let duration = endTs - startTs;
-  let isValidDuration = duration >= 43200;
+  let isValidDuration = duration > 0 && duration <= 86400;
   if (durationHint) {
     const hours = (duration / 3600).toFixed(1);
     durationHint.className = `validation-hint ${isValidDuration ? 'valid' : 'invalid'}`;
     if (endTs <= startTs) {
       durationHint.innerHTML = "❌ Thời gian kết thúc phải sau thời gian bắt đầu";
+    } else if (duration > 86400) {
+      durationHint.innerHTML = `❌ Thời gian mở & đóng chỉ được trong vòng 24 giờ (Hiện tại: ${hours}h)`;
     } else {
-      durationHint.innerHTML = isValidDuration 
-        ? `✅ Thời lượng hợp lệ: ${hours} tiếng (>= 12 tiếng)` 
-        : `❌ Thời hạn mở vote phải tối thiểu 12 tiếng (Hiện tại: ${hours}h)`;
+      durationHint.innerHTML = `✅ Thời lượng hợp lệ: ${hours} giờ (trong 24h)`;
+    }
+  }
+
+  // Điều kiện 3: Kiểm tra trùng lịch & thời gian nhiệm kỳ đối với MAIN / SUPPLEMENTARY
+  const electionType = Number(document.getElementById("newElectionType")?.value ?? 0);
+  const termStartVal = document.getElementById("newTermStartTime")?.value;
+  const termEndVal = document.getElementById("newTermEndTime")?.value;
+  const termHint = document.getElementById("valTermHint");
+  let isValidTermAndOverlap = true;
+
+  if (electionType === 0) {
+    const termStartTs = termStartVal ? Math.floor(new Date(termStartVal).getTime() / 1000) : 0;
+    const termEndTs = termEndVal ? Math.floor(new Date(termEndVal).getTime() / 1000) : 0;
+    if (!termStartTs || !termEndTs || termEndTs <= termStartTs) {
+      isValidTermAndOverlap = false;
+      if (termHint) {
+        termHint.className = "validation-hint invalid";
+        termHint.innerHTML = "❌ Vui lòng nhập thời gian bắt đầu và kết thúc nhiệm kỳ hợp lệ";
+      }
+    } else {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const activeMains = (allElections || []).filter(e => {
+        if (Number(e.electionType) !== 0) return false;
+        if (Number(e.status) === STATUS_CONTRACT.CANCELLED) return false;
+        const autoCan = Number(e.status) === STATUS_CONTRACT.REGISTRATION && Number(e.startTime) > 0 && nowSec >= Number(e.startTime) && Number(e.candidateCount) < Number(e.seats);
+        return !autoCan;
+      });
+      const termConflict = activeMains.find(e => e.termStartTime > 0 && e.termEndTime > 0 && !(termEndTs <= e.termStartTime || termStartTs >= e.termEndTime));
+      const pollConflict = (startTs > 0 && endTs > startTs) ? activeMains.find(e => e.startTime > 0 && e.endTime > 0 && !(endTs <= e.startTime || startTs >= e.endTime)) : null;
+
+      if (termConflict) {
+        isValidTermAndOverlap = false;
+        if (termHint) {
+          termHint.className = "validation-hint invalid";
+          termHint.innerHTML = `❌ Trùng thời gian nhiệm kỳ với kỳ #${termConflict.id} ("${escapeHtml(termConflict.title)}")`;
+        }
+      } else if (pollConflict) {
+        isValidTermAndOverlap = false;
+        if (durationHint) {
+          durationHint.className = "validation-hint invalid";
+          durationHint.innerHTML = `❌ Trùng thời gian bỏ phiếu với kỳ MAIN #${pollConflict.id} ("${escapeHtml(pollConflict.title)}")`;
+        }
+      } else if (termHint) {
+        termHint.className = "validation-hint valid";
+        termHint.innerHTML = "✅ Khung thời gian nhiệm kỳ mới hợp lệ (Không trùng với kỳ chính khác)";
+      }
+    }
+  } else {
+    if (termHint) {
+      termHint.className = "validation-hint valid";
+      termHint.innerHTML = "✅ Bầu bổ sung sử dụng nhiệm kỳ chính hiện hành";
     }
   }
 
@@ -3997,7 +4089,7 @@ function validateCreateElectionForm() {
   }
 
   // Khóa / Mở nút submit
-  const allValid = isValidTitle && isValidSeats && isValidStart && isValidDuration;
+  const allValid = isValidTitle && isValidSeats && isValidStart && isValidDuration && isValidTermAndOverlap;
   if (submitBtn) {
     submitBtn.disabled = !allValid;
     submitBtn.style.opacity = allValid ? "1" : "0.5";
@@ -4204,17 +4296,37 @@ async function adminCreateElection() {
       return;
     }
 
-    // 3. Quy định thời lượng bỏ phiếu tối thiểu 12 tiếng (12 * 3600 = 43200 giây)
+    // 3. Quy định thời lượng bỏ phiếu trong vòng 24 tiếng
     const duration = endTs - startTs;
-    const MIN_DURATION = 12 * 3600; // 12 tiếng
-    if (duration < MIN_DURATION) {
+    if (duration > 86400) {
       const hoursGiven = (duration / 3600).toFixed(1);
-      showToast(`Thời gian bỏ phiếu không hợp lệ! Thời hạn bỏ phiếu tối thiểu phải từ 12 tiếng trở lên để cổ đông kịp tham gia (Hiện tại: ${hoursGiven}h).`, "danger");
+      showToast(`Thời gian bỏ phiếu không hợp lệ! Chỉ được phép tối đa 24 tiếng (Hiện tại: ${hoursGiven}h).`, "danger");
       return;
     }
 
+    const electionType = Number(document.getElementById("newElectionType") ? document.getElementById("newElectionType").value : 0);
+    let termStartTs = 0;
+    let termEndTs = 0;
+
+    if (electionType === 0) { // MAIN
+      const termStartVal = document.getElementById("newTermStartTime") ? document.getElementById("newTermStartTime").value : "";
+      const termEndVal = document.getElementById("newTermEndTime") ? document.getElementById("newTermEndTime").value : "";
+      if (!termStartVal || !termEndVal) {
+        showToast("Vui lòng nhập thời gian bắt đầu và kết thúc nhiệm kỳ HĐQT mới!", "warning");
+        return;
+      }
+      termStartTs = Math.floor(new Date(termStartVal).getTime() / 1000);
+      termEndTs = Math.floor(new Date(termEndVal).getTime() / 1000);
+      if (termEndTs <= termStartTs) {
+        showToast("Thời gian kết thúc nhiệm kỳ phải lớn hơn thời gian bắt đầu!", "danger");
+        return;
+      }
+    }
+
     showToast("Đang tạo cuộc bầu cử trên smart contract...", "primary");
-    const tx = await electionContract.createElection(title, seats);
+    const tx = await electionContract["createElection(string,uint8,uint8,uint256,uint256,uint256,uint256)"](
+      title, seats, electionType, startTs, endTs, termStartTs, termEndTs
+    );
     addLog(`Đang gửi giao dịch tạo kỳ "${title}" (tx: ${tx.hash})`);
 
     const receipt = await tx.wait(1);
@@ -4278,9 +4390,18 @@ async function adminMintTokens() {
       return;
     }
 
-    showToast("Đang cấp phát cổ phần (mint token)...", "primary");
-    const tx = await tokenContract.mint(to, BigInt(amount));
+    // Kiểm tra hạn mức Ví Quỹ (Treasury) trước khi phân phối
+    const treasuryAddr = await tokenContract.treasury();
+    const treasuryBal = await tokenContract.balanceOf(treasuryAddr);
+    if (BigInt(amount) > treasuryBal) {
+      showToast(`Ví Quỹ (Treasury) chỉ còn ${Number(treasuryBal).toLocaleString()} CP, không đủ cấp ${amount} CP! Cần HĐQT duyệt tăng vốn điều lệ trước.`, "danger");
+      return;
+    }
+
+    showToast("Đang phân phối cổ phần từ Quỹ công ty (Treasury)...", "primary");
+    const tx = await tokenContract.allocateShares(to, BigInt(amount));
     await tx.wait(1);
+    if (typeof loadTreasuryStats === "function") loadTreasuryStats();
 
     showToast(`✅ Đã cấp phát ${amount} cổ phần cho ${to.substring(0, 10)}...`, "success");
     addLog(`Admin mint ${amount} CP cho ví ${to} (tx: ${tx.hash})`);
@@ -4546,7 +4667,8 @@ async function adminAddCandidate() {
     }
 
     showToast("Đang thêm ứng viên lên smart contract...", "primary");
-    const tx = await electionContract.addCandidate(currentElectionId, name, cid);
+    const candidateWallet = wallet && ethers.isAddress(wallet) ? wallet : currentAccountInfo.address;
+    const tx = await electionContract.addCandidate(currentElectionId, candidateWallet, name, cid);
     await tx.wait(1);
 
     // Lưu ví vào danh sách đã duyệt của kỳ này để chống trùng lần sau
@@ -4722,7 +4844,7 @@ async function adminCloseElection() {
       console.warn("evm_increaseTime không khả dụng:", e.message);
     }
 
-    const tx = await electionContract.closeElection(currentElectionId);
+    const tx = await (electionContract.finalizeElection ? electionContract.finalizeElection(currentElectionId) : electionContract.closeElection(currentElectionId));
     await tx.wait(1);
 
     localStorage.removeItem(`paused_election_${currentElectionId}`);
@@ -4732,7 +4854,244 @@ async function adminCloseElection() {
     addLog(`Admin đóng phiên Kỳ #${currentElectionId} (tx: ${tx.hash})`);
     await loadAllElections();
   } catch (err) {
-    showToast("Lỗi đóng phiên: " + parseErrorMessage(err), "danger");
+    const msg = parseErrorMessage(err);
+    if (msg.includes("Tie detected") || msg.includes("finalizeElectionWithTieBreaker")) {
+      showToast("⚠️ Phát hiện đồng phiếu ở ghế cuối cùng! Vui lòng chọn ứng viên trúng cử trong nhóm đồng phiếu.", "warning");
+      openTieBreakerModal(currentElectionId);
+    } else {
+      showToast("Lỗi đóng phiên: " + msg, "danger");
+    }
+  }
+}
+
+// ============================================================
+// ĐỒNG PHIẾU (TIE-BREAKER) & THU HỒI CỔ PHẦN (RECLAIM SHARES)
+// ============================================================
+async function openTieBreakerModal(electionId) {
+  try {
+    const election = allElections.find(e => e.id === Number(electionId)) || await loadSingleElection(electionId);
+    if (!election || !electionContract) return;
+
+    const cands = [];
+    for (let i = 0; i < election.candidateCount; i++) {
+      const c = await electionContract.getCandidate(electionId, i);
+      cands.push({ id: i, wallet: c.wallet ?? c[0], name: c.name ?? c[1], votes: Number(c.votes ?? c[3] ?? 0) });
+    }
+    const sorted = [...cands].sort((a, b) => b.votes - a.votes);
+    const tieVotes = sorted[election.seats - 1].votes;
+    const guaranteed = sorted.filter(c => c.votes > tieVotes);
+    const tiedGroup = sorted.filter(c => c.votes === tieVotes);
+    const needed = election.seats - guaranteed.length;
+
+    let modal = document.getElementById("modalTieBreaker");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "modalTieBreaker";
+      modal.className = "modal-backdrop";
+      document.body.appendChild(modal);
+    }
+    modal.innerHTML = `
+      <div class="modal-dialog">
+        <div class="modal-header" style="background:#fffbeb; border-bottom:1px solid #fde68a;">
+          <h3 style="margin:0; font-size:16px; font-weight:800; color:#92400e;">⚖️ Xử Lý Đồng Phiếu Kỳ #${electionId}</h3>
+          <button type="button" class="modal-close-btn" onclick="document.getElementById('modalTieBreaker').style.display='none'">&times;</button>
+        </div>
+        <div class="modal-body">
+          <p style="font-size:12.5px; color:#78350f; margin-bottom:10px;">
+            Có đồng phiếu tại mức <strong>${tieVotes.toLocaleString()} phiếu</strong>.
+            ${guaranteed.length > 0 ? `<strong>${guaranteed.length}</strong> ứng viên cao phiếu hơn đã tự động trúng (${guaranteed.map(g => escapeHtml(g.name)).join(", ")}).` : ""}
+            Admin cần chọn đúng <strong>${needed}</strong> ứng viên từ nhóm đồng phiếu dưới đây:
+          </p>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${tiedGroup.map(c => `
+              <label style="display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid #e2e8f0; border-radius:6px; cursor:pointer; background:#f8fafc;">
+                <input type="checkbox" class="tie-choice-cb" value="${c.id}">
+                <span style="font-weight:700;">#${c.id} — ${escapeHtml(c.name)}</span>
+                <span style="margin-left:auto; font-size:12px; color:#64748b;">${c.votes.toLocaleString()} phiếu</span>
+              </label>
+            `).join("")}
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="document.getElementById('modalTieBreaker').style.display='none'">Đóng</button>
+          <button type="button" class="btn btn-primary" onclick="submitTieBreaker(${electionId}, ${needed})">Chốt Kết Quả On-Chain</button>
+        </div>
+      </div>
+    `;
+    modal.style.display = "flex";
+  } catch (err) {
+    showToast("Lỗi mở bảng xử lý đồng phiếu: " + parseErrorMessage(err), "danger");
+  }
+}
+
+async function submitTieBreaker(electionId, needed) {
+  const checked = Array.from(document.querySelectorAll(".tie-choice-cb:checked")).map(el => BigInt(el.value));
+  if (checked.length !== needed) {
+    showToast(`Vui lòng chọn đúng ${needed} ứng viên trong nhóm đồng phiếu!`, "warning");
+    return;
+  }
+  try {
+    showToast("Đang gửi quyết định xử lý đồng phiếu lên Smart Contract...", "primary");
+    const tx = await electionContract.finalizeElectionWithTieBreaker(electionId, checked);
+    await tx.wait(1);
+    document.getElementById("modalTieBreaker").style.display = "none";
+    showToast("✅ Đã chốt kết quả bầu cử (kèm xử lý đồng phiếu) thành công!", "success");
+    await loadAllElections();
+  } catch (err) {
+    showToast("Lỗi chốt đồng phiếu: " + parseErrorMessage(err), "danger");
+  }
+}
+
+async function executeReclaimShares(address) {
+  if (!assertAdmin() || !tokenContract) return;
+  try {
+    const bal = await tokenContract.balanceOf(address);
+    const balNum = Number(bal);
+    if (balNum <= 0) {
+      showToast("Ví này hiện có 0 cổ phần, không có gì để thu hồi!", "warning");
+      return;
+    }
+    const w = companyWallets.find(x => x.address && x.address.toLowerCase() === address.toLowerCase());
+    const displayName = w ? `${w.name} (${address.substring(0, 8)}...)` : address;
+
+    let modal = document.getElementById("modalReclaimShares");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "modalReclaimShares";
+      modal.className = "modal-backdrop";
+      document.body.appendChild(modal);
+    }
+    modal.innerHTML = `
+      <div class="modal-dialog">
+        <div class="modal-header" style="background:#fffbeb; border-bottom:1px solid #fde68a;">
+          <h3 style="margin:0; font-size:17px; font-weight:800; color:#92400e;">🏦 Thu Hồi Cổ Phần Về Treasury</h3>
+          <button type="button" class="modal-close-btn" onclick="document.getElementById('modalReclaimShares').style.display='none'">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:12.5px;">
+            <div><strong>Tài khoản bị thu hồi:</strong> ${escapeHtml(displayName)}</div>
+            <div style="margin-top:4px;"><strong>Số dư cổ phần hiện có:</strong> <span style="color:#0f766e; font-weight:700;">${balNum.toLocaleString()} CP</span></div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" style="font-weight:700;">Số lượng cổ phần thu hồi về Quỹ công ty (CP):</label>
+            <input type="number" id="reclaimSharesAmountInput" class="form-input" value="${balNum}" min="1" max="${balNum}">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="document.getElementById('modalReclaimShares').style.display='none'">Hủy</button>
+          <button type="button" class="btn btn-warning" onclick="submitReclaimShares('${address}', ${balNum})" style="font-weight:700;">Xác Nhận Thu Hồi On-Chain</button>
+        </div>
+      </div>
+    `;
+    modal.style.display = "flex";
+  } catch (err) {
+    showToast("Lỗi kiểm tra số dư thu hồi: " + parseErrorMessage(err), "danger");
+  }
+}
+
+async function submitReclaimShares(address, maxBal) {
+  const amount = Number(document.getElementById("reclaimSharesAmountInput")?.value || 0);
+  if (!amount || amount <= 0 || amount > maxBal) {
+    showToast(`Số lượng thu hồi không hợp lệ (từ 1 đến ${maxBal} CP)!`, "danger");
+    return;
+  }
+  document.getElementById("modalReclaimShares").style.display = "none";
+  showLoadingOverlay(`Đang thu hồi ${amount} CP về Quỹ Treasury...`);
+  try {
+    const tx = await tokenContract.reclaimShares(address, BigInt(amount));
+    await tx.wait(1);
+    const newBal = Number(await tokenContract.balanceOf(address));
+    const idx = companyWallets.findIndex(w => w.address.toLowerCase() === address.toLowerCase());
+    if (idx >= 0) {
+      companyWallets[idx].shares = newBal;
+      companyWallets[idx].onChainBalance = newBal;
+      localStorage.setItem("company_wallets_cache", JSON.stringify(companyWallets));
+      filterCompanyWallets();
+    }
+    showToast(`✅ Đã thu hồi ${amount} cổ phần về Treasury!`, "success");
+    if (typeof loadTreasuryStats === "function") loadTreasuryStats();
+  } catch (err) {
+    showToast("Lỗi thu hồi cổ phần: " + parseErrorMessage(err), "danger");
+  } finally {
+    hideLoadingOverlay();
+  }
+}
+
+async function selfRegisterForElection(electionId) {
+  if (!electionContract || !currentAccountInfo?.address) {
+    showToast("Vui lòng kết nối ví trước khi tự ứng cử!", "warning");
+    return;
+  }
+  const election = allElections.find(e => Number(e.id) === Number(electionId));
+  const matchedWallet = companyWallets.find(w => w.address && w.address.toLowerCase() === currentAccountInfo.address.toLowerCase());
+  const accName = matchedWallet?.name || currentAccountInfo.name || "Ứng viên HĐQT";
+  const accTitle = matchedWallet?.title || "Cổ đông / Thành viên công ty";
+  const accShares = Number(currentAccountInfo.balance ?? matchedWallet?.shares ?? 0);
+  const typeLabel = election ? (Number(election.electionType) === 0 ? "Nhiệm kỳ chính (MAIN)" : "Bầu bổ sung (SUPPLEMENTARY)") : "";
+
+  let modal = document.getElementById("modalSelfRegisterCandidate");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "modalSelfRegisterCandidate";
+    modal.className = "modal-backdrop";
+    document.body.appendChild(modal);
+  }
+  modal.innerHTML = `
+    <div class="modal-dialog">
+      <div class="modal-header" style="background:#f0fdf4; border-bottom:1px solid #bbf7d0;">
+        <h3 style="margin:0; font-size:17px; font-weight:800; color:#14532d;">✍️ Xác Nhận Tự Ứng Cử HĐQT</h3>
+        <button type="button" class="modal-close-btn" onclick="document.getElementById('modalSelfRegisterCandidate').style.display='none'">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:12.5px; color:#1e3a8a;">
+          <div><strong>Kỳ bầu cử:</strong> #${electionId} — ${escapeHtml(election?.title || "")}</div>
+          <div style="margin-top:3px;"><strong>Loại:</strong> ${typeLabel} • <strong>Số ghế:</strong> ${election?.seats || "--"}</div>
+        </div>
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px; margin-bottom:12px;">
+          <div style="font-size:12px; font-weight:700; color:#334155; margin-bottom:8px;">👤 Thông tin tài khoản ứng cử (tự động lấy từ ví đang đăng nhập)</div>
+          <div class="form-group" style="margin-bottom:8px;">
+            <label class="form-label" style="font-size:12px; font-weight:600;">Họ và tên ứng viên:</label>
+            <input type="text" id="selfRegNameInput" class="form-input" value="${escapeHtml(accName)}">
+          </div>
+          <div style="font-size:12px; color:#475569; line-height:1.6;">
+            <div><strong>Chức danh:</strong> ${escapeHtml(accTitle)}</div>
+            <div><strong>Ví ứng cử:</strong> <code>${currentAccountInfo.address}</code></div>
+            <div><strong>Cổ phần đang nắm giữ:</strong> ${accShares.toLocaleString()} CP</div>
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label" style="font-size:12px; font-weight:600;">Mã hồ sơ IPFS CID (tùy chọn):</label>
+          <input type="text" id="selfRegCidInput" class="form-input" value="ipfs://self-nominated-${currentAccountInfo.address.substring(2, 10)}">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="document.getElementById('modalSelfRegisterCandidate').style.display='none'">Hủy</button>
+        <button type="button" class="btn btn-success" onclick="submitSelfRegisterCandidate(${electionId})" style="font-weight:700;">✅ Ký Giao Dịch Tự Ứng Cử</button>
+      </div>
+    </div>
+  `;
+  modal.style.display = "flex";
+}
+
+async function submitSelfRegisterCandidate(electionId) {
+  const candName = (document.getElementById("selfRegNameInput")?.value || "").trim();
+  const profileCid = (document.getElementById("selfRegCidInput")?.value || "").trim() || "ipfs://self-nominated-profile";
+  if (!candName) {
+    showToast("Vui lòng nhập họ tên ứng viên!", "warning");
+    return;
+  }
+  document.getElementById("modalSelfRegisterCandidate").style.display = "none";
+  try {
+    showLoadingOverlay("Đang gửi giao dịch tự đăng ký ứng cử lên Smart Contract...");
+    const tx = await electionContract.selfRegisterCandidate(electionId, candName, profileCid);
+    await tx.wait(1);
+    showToast(`✅ Bạn đã tự ứng cử thành công vào Kỳ #${electionId}!`, "success");
+    await loadAllElections();
+    if (typeof loadCandidateHistoryAndStats === "function") await loadCandidateHistoryAndStats();
+  } catch (err) {
+    showToast("Không thể tự ứng cử: " + parseErrorMessage(err), "danger");
+  } finally {
+    hideLoadingOverlay();
   }
 }
 
@@ -5767,15 +6126,21 @@ function filterAdminCandidatesTable() {
       ? `<span class="badge" style="background:#ede9fe; color:#6d28d9; border:1px solid #ddd6fe; font-size:11px;">👑 ${c.roleDesc}</span>`
       : `<span class="badge" style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; font-size:11px;">🎯 ${c.roleDesc}</span>`;
 
-    // Election info
+    // Election info (kèm loại bầu cử & khung nhiệm kỳ)
     let electionHtml = `<span style="color:var(--text-muted); font-size:12px;">⭐ Chưa tham gia kỳ nào</span>`;
     if (c.electionId) {
+      const matchedEl = allElections.find(el => Number(el.id) === Number(c.electionId));
+      const typeLabel = matchedEl ? (Number(matchedEl.electionType) === 0 ? "Nhiệm kỳ chính" : "Bổ sung") : "";
+      const termLabel = (matchedEl && matchedEl.termStartTime > 0 && matchedEl.termEndTime > 0)
+        ? `${new Date(matchedEl.termStartTime * 1000).toLocaleDateString("vi-VN")} - ${new Date(matchedEl.termEndTime * 1000).toLocaleDateString("vi-VN")}`
+        : "";
       electionHtml = `
         <div>
-          <strong style="color:#1e3a8a; font-size:12.5px;">Kỳ #${c.electionId}</strong>
-          <div style="font-size:11.5px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:200px;" title="${c.electionTitle}">
+          <strong style="color:#1e3a8a; font-size:12.5px;">Kỳ #${c.electionId} ${typeLabel ? `(${typeLabel})` : ""}</strong>
+          <div style="font-size:11.5px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:220px;" title="${c.electionTitle}">
             ${c.electionTitle}
           </div>
+          ${termLabel ? `<div style="font-size:11px; color:#0f766e;">🗓️ Nhiệm kỳ: ${termLabel}</div>` : ""}
         </div>
       `;
     }
@@ -6414,6 +6779,10 @@ function filterCompanyWallets() {
   const roleFilter = document.getElementById("walletRoleFilter")?.value || "";
 
   companyWalletsFiltered = companyWallets.filter(w => {
+    // Không hiển thị ví Admin / Super Admin trong bảng Quản Lý Danh Sách Cổ Đông & Cổ Phần Nội Bộ
+    const isSuper = (w.address && typeof SUPER_ADMIN_ADDRESS !== "undefined" && w.address.toLowerCase() === SUPER_ADMIN_ADDRESS.toLowerCase());
+    if (w.role === "admin" || isSuper) return false;
+
     const matchQuery = !query ||
       (w.address && w.address.toLowerCase().includes(query)) ||
       (w.name && w.name.toLowerCase().includes(query)) ||
@@ -6497,7 +6866,8 @@ async function syncCompanyWalletsOnChainBalances() {
 
 function renderCompanyWalletsTable() {
   // 1. Cập nhật số liệu thống kê (Admin chỉ quản trị; Cổ đông có quyền biểu quyết chỉ tính những ví có cổ phần > 0)
-  const total = companyWallets.length;
+  const nonAdminWallets = companyWallets.filter(w => w.role !== "admin" && !(w.address && typeof SUPER_ADMIN_ADDRESS !== "undefined" && w.address.toLowerCase() === SUPER_ADMIN_ADDRESS.toLowerCase()));
+  const total = nonAdminWallets.length;
   const adminCount = companyWallets.filter(w => w.role === "admin").length;
   const candidateCount = companyWallets.filter(w => (w.isCandidate || w.role === "candidate" || w.role === "voter_candidate") && w.role !== "admin").length;
   const voterWithSharesCount = companyWallets.filter(w => {
@@ -6595,8 +6965,11 @@ function renderCompanyWalletsTable() {
                   </button>
                 `)}
                 ${isAdmin ? '' : `
-                  <button type="button" class="btn btn-success btn-sm" onclick="openQuickMintModal('${w.address}')" title="Cấp thêm cổ phần On-chain">
-                    Mint
+                  <button type="button" class="btn btn-success btn-sm" onclick="openQuickMintModal('${w.address}')" title="Phân phối cổ phần từ Treasury">
+                    Cấp CP
+                  </button>
+                  <button type="button" class="btn btn-warning btn-sm" onclick="executeReclaimShares('${w.address}')" title="Thu hồi cổ phần về lại Treasury" style="font-weight:600;">
+                    Thu hồi
                   </button>
                 `}
                 ${isSuper ? '' : `
@@ -6997,11 +7370,20 @@ async function executeQuickMint() {
     return;
   }
 
-  showLoadingOverlay(`Đang gửi giao dịch mint ${amount} cổ phần cho ${addr.substring(0, 8)}...`);
+  showLoadingOverlay(`Đang gửi giao dịch phân phối ${amount} cổ phần từ Treasury cho ${addr.substring(0, 8)}...`);
   try {
-    const tx = await tokenContract.mint(addr, amount);
-    addLog(`Đang gửi mint ${amount} CP cho ${addr} (Tx: ${tx.hash.substring(0, 10)}...)`);
+    const treasuryAddr = await tokenContract.treasury();
+    const treasuryBal = await tokenContract.balanceOf(treasuryAddr);
+    if (BigInt(amount) > treasuryBal) {
+      hideLoadingOverlay();
+      showToast(`Ví Quỹ (Treasury) chỉ còn ${Number(treasuryBal).toLocaleString()} CP, không đủ cấp ${amount} CP! Cần HĐQT duyệt tăng vốn điều lệ trước.`, "danger");
+      return;
+    }
+
+    const tx = await tokenContract.allocateShares(addr, BigInt(amount));
+    addLog(`Đang phân phối ${amount} CP từ Treasury cho ${addr} (Tx: ${tx.hash.substring(0, 10)}...)`);
     await tx.wait(1);
+    if (typeof loadTreasuryStats === "function") loadTreasuryStats();
     addLog(`Đã mint thành công ${amount} cổ phần cho ví ${addr}`);
     showToast(`Đã cấp phát thành công ${amount} cổ phần cho ví!`, "success");
 

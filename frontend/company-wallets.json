@@ -13,12 +13,12 @@
     "address": "0x97dDAB73649438b3a6bfE791B184d7F2aE7D31D4",
     "name": "Alicu",
     "title": "Thành viên công ty",
-    "role": "voter",
+    "role": "voter_candidate",
     "isCandidate": true,
     "shares": 200,
     "notes": "Cổ đông (200 CP) kiêm Ứng viên HĐQT được Admin duyệt",
     "createdAt": "2026-11-17T12:36:07.454Z",
-    "updatedAt": "2026-11-18T00:13:03.871Z"
+    "updatedAt": "2026-11-18T16:19:26.034Z"
   },
   {
     "address": "0xEC724825a8d91B1C7Fbc39720eaF56D51c28f7Ea",
@@ -29,7 +29,7 @@
     "shares": 0,
     "notes": "",
     "createdAt": "2026-11-17T15:55:47.023Z",
-    "updatedAt": "2026-11-17T15:55:47.023Z"
+    "updatedAt": "2026-11-18T06:54:51.196Z"
   },
   {
     "address": "0x2F57B4651768a844eBa1053316DEA6dE2131C26D",

@@ -165,6 +165,24 @@
                 <span class="nav-label">Kết quả &amp; Giám sát</span>
               </button>
 
+              <button type="button" class="tab-btn admin-nav-btn" id="btnNavAdminDismissal" data-tab="adminDismissalTab" onclick="switchTab('adminDismissalTab', this)" title="Bãi nhiệm thành viên HĐQT">
+                <svg class="nav-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                  <circle cx="9" cy="7" r="4"/>
+                  <line x1="18" y1="8" x2="23" y2="13"/>
+                  <line x1="23" y1="8" x2="18" y2="13"/>
+                </svg>
+                <span class="nav-label">Bãi nhiệm HĐQT</span>
+              </button>
+
+              <button type="button" class="tab-btn admin-nav-btn" id="btnNavAdminGovernance" data-tab="adminGovernanceTab" onclick="switchTab('adminGovernanceTab', this)" title="Tăng vốn & Ví Quỹ Treasury">
+                <svg class="nav-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="7" width="20" height="14" rx="2" ry="2"/>
+                  <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
+                </svg>
+                <span class="nav-label">Ví Quỹ & Tăng vốn</span>
+              </button>
+
               <button type="button" class="tab-btn admin-nav-btn" onclick="switchTab('adminLogsTab', this)" title="Nhật ký on-chain">
                 <svg class="nav-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="4 17 10 11 4 5"/>
@@ -747,6 +765,94 @@
           </div>
         </section>
 
+        <!-- Tab 1.4: Quản Trị Bãi Nhiệm HĐQT (Dismissal Management) -->
+        <section id="adminDismissalTab" class="tab-content">
+          <div class="card" style="margin-bottom: 20px; background: linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%); border-left: 5px solid #e11d48;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
+              <div>
+                <h3 style="font-size:18px; font-weight:800; color:#881337; margin-bottom:4px; display:flex; align-items:center; gap:8px;">
+                  Bãi nhiệm & Miễn nhiệm Thành viên HĐQT
+                </h3>
+                <p style="font-size:13px; color:#9f1239; margin:0;">
+                  Theo Điều 160 Luật Doanh nghiệp 2020: ĐHĐCĐ biểu quyết bãi nhiệm riêng biệt cho từng thành viên (>50% tự động tước quyền).
+                </p>
+              </div>
+              <button type="button" class="btn btn-danger" onclick="openCreateDismissalModal()" style="font-weight:700;">
+                ➕ Tạo Phiên Bãi Nhiệm Mới
+              </button>
+            </div>
+          </div>
+
+          <!-- Bảng Danh Sách HĐQT Đương Nhiệm -->
+          <div class="card" style="margin-bottom: 20px;">
+            <div class="card-title">
+              <span>Hội Đồng Quản Trị Đương Nhiệm</span>
+              <button class="btn btn-outline btn-sm" onclick="loadActiveBoardMembersUI()">Làm mới</button>
+            </div>
+            <div id="activeBoardContainer" style="padding:10px 0;">
+              <div style="text-align:center; padding:20px; color:var(--text-muted);">Đang tải dữ liệu HĐQT từ Blockchain...</div>
+            </div>
+          </div>
+
+          <!-- Danh sách các phiên bãi nhiệm đang diễn ra hoặc đã kết thúc -->
+          <div class="card">
+            <div class="card-title">
+              <span>Lịch Sử Đề Xuất Bãi Nhiệm</span>
+            </div>
+            <div id="dismissalProposalsList" class="election-list">
+              <div style="text-align:center; padding:20px; color:var(--text-muted);">Đang tải danh sách đề xuất...</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 1.5: Quản Lý Ví Quỹ Treasury & Governance Mint (Tăng Vốn Điều Lệ) -->
+        <section id="adminGovernanceTab" class="tab-content">
+          <div class="card" style="margin-bottom: 20px; background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%); border-left: 5px solid #16a34a;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
+              <div>
+                <h3 style="font-size:18px; font-weight:800; color:#14532d; margin-bottom:4px;">
+                  Ví Quỹ Công Ty (Treasury) & Quản Trị Tăng Vốn
+                </h3>
+                <p style="font-size:13px; color:#166534; margin:0;">
+                  Toàn bộ cổ phần chưa phân phối được lưu trữ an toàn trong Ví Quỹ. Việc tăng tổng cung chỉ được thực thi khi HĐQT biểu quyết >50% tán thành.
+                </p>
+              </div>
+              <button type="button" class="btn btn-success" onclick="openProposeMintModal()" style="font-weight:700;">
+                🏛️ HĐQT Đề Xuất Tăng Vốn
+              </button>
+            </div>
+          </div>
+
+          <div class="grid-3" style="gap:16px; margin-bottom:20px;">
+            <div class="stat-box" style="border-left: 4px solid #16a34a; background:#fff;">
+              <div class="stat-label">Cổ phần trong Ví Quỹ (Treasury)</div>
+              <div class="stat-value" id="treasuryShareBalance" style="color:#16a34a;">0 CP</div>
+              <div class="stat-desc">Sẵn sàng để cấp phát cho cổ đông</div>
+            </div>
+            <div class="stat-box" style="border-left: 4px solid #3b82f6; background:#fff;">
+              <div class="stat-label">Cổ phần đã phân phối lưu hành</div>
+              <div class="stat-value" id="circulatingShareBalance" style="color:#2563eb;">0 CP</div>
+              <div class="stat-desc">Cổ đông đang nắm giữ biểu quyết</div>
+            </div>
+            <div class="stat-box" style="border-left: 4px solid #8b5cf6; background:#fff;">
+              <div class="stat-label">Tổng vốn điều lệ (Total Supply)</div>
+              <div class="stat-value" id="totalShareSupply" style="color:#7c3aed;">0 CP</div>
+              <div class="stat-desc">1 CP = 1 Cổ phần doanh nghiệp</div>
+            </div>
+          </div>
+
+          <!-- Bảng danh sách đề xuất phát hành thêm cổ phần -->
+          <div class="card">
+            <div class="card-title">
+              <span>Đề Xuất Tăng Vốn Của HĐQT</span>
+              <button class="btn btn-outline btn-sm" onclick="loadMintProposalsUI()">Làm mới</button>
+            </div>
+            <div id="mintProposalsContainer">
+              <div style="text-align:center; padding:20px; color:var(--text-muted);">Đang tải danh sách đề xuất tăng vốn...</div>
+            </div>
+          </div>
+        </section>
+
         <!-- Tab 1.3: Nhật ký -->
         <section id="adminLogsTab" class="tab-content">
           <div class="card">
@@ -820,6 +926,16 @@
                   <line x1="6" y1="20" x2="6" y2="14"/>
                 </svg>
                 <span class="nav-label">Kỳ bầu cử &amp; Kết quả</span>
+              </button>
+
+              <button type="button" class="tab-btn admin-nav-btn" id="btnNavVoterDismissal" onclick="switchTab('voterDismissalTab', this)" title="Biểu quyết bãi nhiệm thành viên HĐQT">
+                <svg class="nav-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                  <circle cx="9" cy="7" r="4"/>
+                  <line x1="18" y1="8" x2="23" y2="13"/>
+                  <line x1="23" y1="8" x2="18" y2="13"/>
+                </svg>
+                <span class="nav-label">Biểu quyết Bãi nhiệm</span>
               </button>
 
               <button type="button" class="tab-btn admin-nav-btn" onclick="switchTab('voterHistoryTab', this)" title="Lịch sử bỏ phiếu">
@@ -1176,6 +1292,28 @@
             </div>
             <div id="voterAllElections" class="election-list">
               <div style="text-align:center;padding:20px;color:var(--text-muted);">Đang tải...</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 2.X: Biểu Quyết Bãi Nhiệm HĐQT (Cổ Đông) -->
+        <section id="voterDismissalTab" class="tab-content">
+          <div class="card" style="margin-bottom: 20px; background: linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%); border-left: 5px solid #e11d48;">
+            <h3 style="font-size:18px; font-weight:800; color:#881337; margin-bottom:4px;">
+              Đại Hội Đồng Cổ Đông Biểu Quyết Bãi Nhiệm
+            </h3>
+            <p style="font-size:13px; color:#9f1239; margin:0;">
+              Mỗi cổ phần sở hữu tương ứng với một quyền biểu quyết. Bạn có thể bỏ phiếu <strong>Đồng ý</strong> hoặc <strong>Không đồng ý</strong> độc lập cho từng thành viên bị đề xuất.
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>Danh Sách Đề Xuất Bãi Nhiệm Đang Mở</span>
+              <button class="btn btn-outline btn-sm" onclick="loadVoterDismissalList()">Làm mới</button>
+            </div>
+            <div id="voterDismissalProposalsContainer">
+              <div style="text-align:center; padding:20px; color:var(--text-muted);">Đang tải các đề xuất bãi nhiệm...</div>
             </div>
           </div>
         </section>
@@ -1557,26 +1695,57 @@
 
         <div class="form-group">
           <label class="form-label" style="font-weight:700;">1. Tên cuộc bầu cử:</label>
-          <input type="text" id="newElectionTitle" class="form-input" placeholder="VD: Đại hội cổ đông thường niên 2026" oninput="validateCreateElectionForm()">
+          <input type="text" id="newElectionTitle" class="form-input" placeholder="VD: Đại hội cổ đông thường niên 2027" oninput="validateCreateElectionForm()">
           <div id="valTitleHint" class="validation-hint invalid">Chưa nhập tên cuộc bầu cử</div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label" style="font-weight:700;">2. Số ghế Hội đồng Quản trị cần bầu:</label>
-          <input type="number" id="newElectionSeats" class="form-input" placeholder="VD: 3" min="1" max="20" value="3" oninput="validateCreateElectionForm()">
-          <div id="valSeatsHint" class="validation-hint valid">Số ghế hợp lệ (>= 1)</div>
         </div>
 
         <div class="grid-2" style="gap:12px;">
           <div class="form-group">
-            <label class="form-label" style="font-weight:700;">3. Thời gian bắt đầu:</label>
+            <label class="form-label" style="font-weight:700;">2. Loại cuộc bầu cử: <span style="color:#ef4444;">*</span></label>
+            <select id="newElectionType" class="form-select" onchange="onElectionTypeChanged(); validateCreateElectionForm();" style="font-weight:700;">
+              <option value="0">🌟 Loại 1: Nhiệm kỳ mới (MAIN)</option>
+              <option value="1">➕ Loại 2: Bầu cử Bổ sung (SUPPLEMENTARY)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" style="font-weight:700;">3. Số ghế HĐQT cần bầu:</label>
+            <input type="number" id="newElectionSeats" class="form-input" placeholder="VD: 3" min="1" max="20" value="3" oninput="validateCreateElectionForm()">
+            <div id="valSeatsHint" class="validation-hint valid">Số ghế hợp lệ (>= 1)</div>
+          </div>
+        </div>
+
+        <!-- Khung thiết lập thời gian nhiệm kỳ (chỉ hiển thị khi loại là MAIN) -->
+        <div id="termConfigBox" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px; margin-bottom:14px;">
+          <div style="font-weight:700; font-size:13px; color:#1e293b; margin-bottom:4px; display:flex; align-items:center; gap:6px;">
+            <span>🗓️ Khung Thời Gian Nhiệm Kỳ HĐQT Mới</span>
+            <span class="badge badge-primary" style="font-size:10px;">Chỉ áp dụng MAIN</span>
+          </div>
+          <p style="font-size:11.5px; color:var(--text-muted); margin-bottom:10px;">
+            Quy định mốc thời gian nắm quyền của HĐQT trúng cử. Thành viên tái đắc cử sẽ nối tiếp tự động sang mốc này.
+          </p>
+          <div class="grid-2" style="gap:10px;">
+            <div class="form-group" style="margin:0;">
+              <label class="form-label" style="font-size:12px; font-weight:600;">Bắt đầu nhiệm kỳ:</label>
+              <input type="datetime-local" id="newTermStartTime" class="form-input" oninput="validateCreateElectionForm()">
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label" style="font-size:12px; font-weight:600;">Kết thúc nhiệm kỳ:</label>
+              <input type="datetime-local" id="newTermEndTime" class="form-input" oninput="validateCreateElectionForm()">
+            </div>
+          </div>
+          <div id="valTermHint" class="validation-hint" style="margin-top:6px; font-size:11.5px; color:#64748b;">Thời gian kết thúc nhiệm kỳ phải sau thời gian bắt đầu</div>
+        </div>
+
+        <div class="grid-2" style="gap:12px;">
+          <div class="form-group">
+            <label class="form-label" style="font-weight:700;">4. Thời gian mở hòm phiếu:</label>
             <input type="datetime-local" id="newElectionStart" class="form-input" oninput="validateCreateElectionForm()">
             <div id="valStartHint" class="validation-hint invalid">Thời gian bắt đầu phải lớn hơn hiện tại</div>
           </div>
           <div class="form-group">
-            <label class="form-label" style="font-weight:700;">4. Thời gian kết thúc:</label>
+            <label class="form-label" style="font-weight:700;">5. Thời gian đóng hòm phiếu:</label>
             <input type="datetime-local" id="newElectionEnd" class="form-input" oninput="validateCreateElectionForm()">
-            <div id="valDurationHint" class="validation-hint invalid">Thời hạn bỏ phiếu tối thiểu 12 tiếng</div>
+            <div id="valDurationHint" class="validation-hint invalid">Thời hạn mở &amp; đóng trong vòng 24 tiếng</div>
           </div>
         </div>
 
@@ -2049,5 +2218,6 @@
   <script src="ethers.umd.min.js"></script>
   <script src="config.js"></script>
   <script src="app.js"></script>
+  <script src="governance-features.js"></script>
 </body>
 </html>
